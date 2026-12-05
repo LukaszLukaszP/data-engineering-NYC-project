@@ -1,0 +1,81 @@
+# =========================
+# Python
+# =========================
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.ipynb_checkpoints/
+
+# =========================
+# Environment and secrets
+# =========================
+.env
+.env.*
+!.env.example
+secrets/
+credentials/
+*.pem
+*.key
+
+# =========================
+# Local data
+# =========================
+/data/
+
+# =========================
+# Logs
+# =========================
+*.log
+logs/
+
+# =========================
+# Terraform
+# =========================
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfvars.json
+!*.example.tfvars
+crash.log
+*.tfplan
+
+# =========================
+# dbt
+# =========================
+/dbt/target/
+/dbt/dbt_packages/
+/dbt/logs/
+profiles.yml
+.user.yml
+
+# =========================
+# Airflow
+# =========================
+/airflow/logs/
+airflow.db
+airflow.cfg
+airflow-webserver.pid
+
+# =========================
+# Spark
+# =========================
+spark-warehouse/
+metastore_db/
+derby.log
+spark-events/
+
+# =========================
+# Docker
+# =========================
+docker-compose.override.yml
+
+# =========================
+# IDE and operating system
+# =========================
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
