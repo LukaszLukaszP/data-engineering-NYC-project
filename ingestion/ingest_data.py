@@ -1,0 +1,101 @@
+from datetime import datetime, timedelta
+import requests
+from google.cloud import storage
+import json
+
+def get_json(date_from, date_to, id_name, url, limit=1000, offset=0, timeout=30):
+    date_from = datetime.strptime(date_from, "%Y-%m-%d").isoformat()
+    date_to = (datetime.strptime(date_to, "%Y-%m-%d") + timedelta(days=1)).isoformat()
+
+    params = {
+        "$select": "*,:updated_at",
+        "$where": f":updated_at >= '{date_from}' and :updated_at < '{date_to}'",
+        "$order": f":updated_at ASC, {id_name} ASC",
+        "$limit": limit,
+        "$offset": offset
+    }
+    response = requests.get(url, params, timeout=timeout)
+    response.raise_for_status()
+
+    return response.json()
+
+def fetch_pages(date_from, date_to, id_name, url, limit=1000, offset=0, timeout=30):
+    while True:
+        data = get_json(date_from, date_to, id_name, url, limit, offset, timeout)
+        if not data:
+            return
+
+        yield data
+        offset = offset + limit
+
+        if len(data) < limit:
+            return
+
+def upload_to_gcs(data, bucket_name, object_name):
+    client = storage.Client()
+    bucket = client.bucket(bucket_name)
+    blob = bucket.blob(object_name)
+    json_data = json.dumps(data)
+    blob.upload_from_string(
+        json_data,
+        content_type="application/json"
+    )
+
+date_from = "2026-12-01"
+date_to = "2026-12-03"
+
+bucket_name = "nyc-road-safety-data-lake"
+limit = 1000
+offset = 0
+timeout = 30
+
+end_day = datetime.strptime(date_to, "%Y-%m-%d")
+
+sources_dict = {
+    "crashes": {
+        "id_name": "collision_id",
+        "url": "h9gi-nx95"
+    },
+    "vehicles": {
+        "id_name": "unique_id",
+        "url": "bm4k-52h4"
+    },
+    "person": {
+        "id_name": "unique_id",
+        "url": "f55k-p6yu"
+    }
+}
+
+for source, config in sources_dict.items():
+    id_name = config["id_name"]
+    base_url = f"https://data.cityofnewyork.us/resource/{config["url"]}.json"
+
+    current_day = datetime.strptime(date_from, "%Y-%m-%d")
+    while current_day <= end_day:
+
+        for number, page in enumerate(fetch_pages(
+                date_from=current_day.strftime("%Y-%m-%d"),
+                date_to=current_day.strftime("%Y-%m-%d"),
+                id_name=id_name,
+                url=base_url,
+                limit=limit,
+                offset=offset,
+                timeout=timeout
+            ),
+            start=1):
+
+            path = (
+                f"bronze/{source}/"
+                f"year={current_day.year}/"
+                f"month={current_day.month:02d}/"
+                f"day={current_day.day:02d}/"
+                f"page_{number:04d}.json"
+            )
+            upload_to_gcs(
+                page,
+                bucket_name,
+                path
+            )
+        current_day = current_day + timedelta(days=1)
+
+
