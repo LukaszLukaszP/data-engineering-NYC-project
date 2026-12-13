@@ -41,61 +41,71 @@ def upload_to_gcs(data, bucket_name, object_name):
         content_type="application/json"
     )
 
-date_from = "2026-12-01"
-date_to = "2026-12-03"
+def run_ingestion(date_from, date_to, sources):
+    bucket_name = "nyc-road-safety-data-lake"
+    limit = 1000
+    offset = 0
+    timeout = 30
 
-bucket_name = "nyc-road-safety-data-lake"
-limit = 1000
-offset = 0
-timeout = 30
+    start_day = datetime.strptime(date_from, "%Y-%m-%d")
+    end_day = datetime.strptime(date_to, "%Y-%m-%d")
+    
+    if end_day < start_day:
+        raise ValueError("date_to cannot be earlier than date_from")
 
-end_day = datetime.strptime(date_to, "%Y-%m-%d")
 
-sources_dict = {
-    "crashes": {
-        "id_name": "collision_id",
-        "url": "h9gi-nx95"
-    },
-    "vehicles": {
-        "id_name": "unique_id",
-        "url": "bm4k-52h4"
-    },
-    "person": {
-        "id_name": "unique_id",
-        "url": "f55k-p6yu"
+    sources_dict = {
+        "crashes": {
+            "id_name": "collision_id",
+            "url": "h9gi-nx95"
+        },
+        "vehicles": {
+            "id_name": "unique_id",
+            "url": "bm4k-52h4"
+        },
+        "person": {
+            "id_name": "unique_id",
+            "url": "f55k-p6yu"
+        }
     }
-}
 
-for source, config in sources_dict.items():
-    id_name = config["id_name"]
-    base_url = f"https://data.cityofnewyork.us/resource/{config["url"]}.json"
+    if not sources:
+        raise ValueError("sources are empty")
 
-    current_day = datetime.strptime(date_from, "%Y-%m-%d")
-    while current_day <= end_day:
+    for source in sources:
+            if source not in sources_dict:
+                raise ValueError(f"Unknown source: {source}")
 
-        for number, page in enumerate(fetch_pages(
-                date_from=current_day.strftime("%Y-%m-%d"),
-                date_to=current_day.strftime("%Y-%m-%d"),
-                id_name=id_name,
-                url=base_url,
-                limit=limit,
-                offset=offset,
-                timeout=timeout
-            ),
-            start=1):
+    sources_dict = {source: sources_dict[source] for source in sources}
 
-            path = (
-                f"bronze/{source}/"
-                f"year={current_day.year}/"
-                f"month={current_day.month:02d}/"
-                f"day={current_day.day:02d}/"
-                f"page_{number:04d}.json"
-            )
-            upload_to_gcs(
-                page,
-                bucket_name,
-                path
-            )
-        current_day = current_day + timedelta(days=1)
+    for source, config in sources_dict.items():
+        id_name = config["id_name"]
+        base_url = f"https://data.cityofnewyork.us/resource/{config["url"]}.json"
 
+        current_day = start_day
+        while current_day <= end_day:
 
+            for number, page in enumerate(fetch_pages(
+                    date_from=current_day.strftime("%Y-%m-%d"),
+                    date_to=current_day.strftime("%Y-%m-%d"),
+                    id_name=id_name,
+                    url=base_url,
+                    limit=limit,
+                    offset=offset,
+                    timeout=timeout
+                ),
+                start=1):
+
+                path = (
+                    f"bronze/{source}/"
+                    f"year={current_day.year}/"
+                    f"month={current_day.month:02d}/"
+                    f"day={current_day.day:02d}/"
+                    f"page_{number:04d}.json"
+                )
+                upload_to_gcs(
+                    page,
+                    bucket_name,
+                    path
+                )
+            current_day = current_day + timedelta(days=1)
