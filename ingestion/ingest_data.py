@@ -2,6 +2,7 @@ from datetime import datetime, timedelta
 import requests
 from google.cloud import storage
 import json
+import uuid
 
 def get_json(date_from, date_to, id_name, url, limit=1000, offset=0, timeout=30):
     date_from = datetime.strptime(date_from, "%Y-%m-%d").isoformat()
@@ -42,6 +43,7 @@ def upload_to_gcs(data, bucket_name, object_name):
     )
 
 def run_ingestion(date_from, date_to, sources):
+    run_id = uuid.uuid4()
     bucket_name = "nyc-road-safety-data-lake"
     limit = 1000
     offset = 0
@@ -101,6 +103,7 @@ def run_ingestion(date_from, date_to, sources):
                     f"year={current_day.year}/"
                     f"month={current_day.month:02d}/"
                     f"day={current_day.day:02d}/"
+                    f"run_id={run_id}/"
                     f"page_{number:04d}.json"
                 )
                 upload_to_gcs(
