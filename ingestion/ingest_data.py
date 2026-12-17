@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import requests
 from google.cloud import storage
 import json
@@ -40,6 +40,34 @@ def upload_to_gcs(data, bucket_name, object_name):
     blob.upload_from_string(
         json_data,
         content_type="application/json"
+    )
+
+def save_manifest(run_id, source, current_day, status, files_count, 
+                  records_count, started_at, finished_at, bucket_name, error_message=None):
+    manifest = {
+        "run_id": str(run_id),
+        "source": source,
+        "date": current_day.strftime("%Y-%m-%d"),
+        "status": status,
+        "files_count": files_count,
+        "records_count": records_count,
+        "started_at": started_at.isoformat(),
+        "finished_at": finished_at.isoformat(),
+        "error_message": error_message
+    }
+    
+    path = (
+        f"metadata/ingestion/{source}/"
+        f"year={current_day.year}/"
+        f"month={current_day.month:02d}/"
+        f"day={current_day.day:02d}/"
+        f"run_id={run_id}/"
+        "manifest.json"
+    )
+    upload_to_gcs(
+        manifest,
+        bucket_name,
+        path
     )
 
 def run_ingestion(date_from, date_to, sources):
@@ -86,29 +114,54 @@ def run_ingestion(date_from, date_to, sources):
 
         current_day = start_day
         while current_day <= end_day:
+            files_count = 0
+            records_count = 0
+            started_at = datetime.now(timezone.utc)
+            try:
+                for number, page in enumerate(fetch_pages(
+                        date_from=current_day.strftime("%Y-%m-%d"),
+                        date_to=current_day.strftime("%Y-%m-%d"),
+                        id_name=id_name,
+                        url=base_url,
+                        limit=limit,
+                        offset=offset,
+                        timeout=timeout
+                    ),
+                    start=1):
 
-            for number, page in enumerate(fetch_pages(
-                    date_from=current_day.strftime("%Y-%m-%d"),
-                    date_to=current_day.strftime("%Y-%m-%d"),
-                    id_name=id_name,
-                    url=base_url,
-                    limit=limit,
-                    offset=offset,
-                    timeout=timeout
-                ),
-                start=1):
+                    
+                    path = (
+                        f"bronze/{source}/"
+                        f"year={current_day.year}/"
+                        f"month={current_day.month:02d}/"
+                        f"day={current_day.day:02d}/"
+                        f"run_id={run_id}/"
+                        f"page_{number:04d}.json"
+                    )
+                    upload_to_gcs(
+                        page,
+                        bucket_name,
+                        path
+                    )
+                    records_count = records_count + len(page)
+                    files_count = number
 
-                path = (
-                    f"bronze/{source}/"
-                    f"year={current_day.year}/"
-                    f"month={current_day.month:02d}/"
-                    f"day={current_day.day:02d}/"
-                    f"run_id={run_id}/"
-                    f"page_{number:04d}.json"
-                )
-                upload_to_gcs(
-                    page,
-                    bucket_name,
-                    path
-                )
+            except Exception as error:
+                try:
+                    status = "failed"
+                    finished_at = datetime.now(timezone.utc)
+                    save_manifest(run_id, source, current_day, status, files_count,
+                            records_count, started_at, finished_at, bucket_name, error_message=str(error))
+                except Exception as manifest_error:
+                    print(f"Cannot save manifest: {manifest_error}")
+
+                raise
+
+            else:
+                status = "success"
+                finished_at = datetime.now(timezone.utc)
+            
+                save_manifest(run_id, source, current_day, status, files_count,
+                            records_count, started_at, finished_at, bucket_name)
             current_day = current_day + timedelta(days=1)
+
