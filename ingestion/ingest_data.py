@@ -3,6 +3,30 @@ import requests
 from google.cloud import storage
 import json
 import uuid
+import logging
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
+
+logger = logging.getLogger(__name__)
+
+def create_session():
+    session = requests.Session()
+
+    retry_strategy = Retry(
+        total=3,
+        backoff_factor=1,
+        status_forcelist=[429, 500, 502, 503, 504],
+        allowed_methods=["GET"],
+        respect_retry_after_header=True,
+        raise_on_status=False
+    )
+
+    adapter = HTTPAdapter(max_retries=retry_strategy)
+
+    session.mount("https://", adapter)
+    session.mount("http://", adapter)
+
+    return session
 
 def get_json(session, date_from, date_to, id_name, url, limit=1000, offset=0, timeout=30):
     date_from = datetime.strptime(date_from, "%Y-%m-%d").isoformat()
@@ -107,9 +131,14 @@ def run_ingestion(date_from, date_to, sources):
 
     sources_dict = {source: sources_dict[source] for source in sources}
 
-    session = requests.Session()
+    session = create_session()
     client = storage.Client()
     bucket = client.bucket(bucket_name)
+
+    logger.info(
+        "Ingestion started | run_id=%s | date_from=%s | date_to=%s | sources=%s",
+        run_id, date_from, date_to, sources
+    )
 
     for source, config in sources_dict.items():
         id_name = config["id_name"]
@@ -120,6 +149,10 @@ def run_ingestion(date_from, date_to, sources):
             files_count = 0
             records_count = 0
             started_at = datetime.now(timezone.utc)
+            logger.info(
+                "Processing source=%s | date=%s",
+                source, current_day.strftime("%Y-%m-%d")
+            )
             try:
                 for number, page in enumerate(fetch_pages(
                         session,
@@ -149,24 +182,51 @@ def run_ingestion(date_from, date_to, sources):
                     )
                     records_count = records_count + len(page)
                     files_count = number
+                    logger.debug(
+                        "Page uploaded | source=%s | page=%s | records=%s",
+                        source, number, len(page)
+                    )
 
             except Exception as error:
+                logger.exception(
+                    "Ingestion failed | source=%s | date=%s | run_id=%s",
+                    source, current_day.strftime("%Y-%m-%d"), run_id
+                )
+
                 try:
                     status = "failed"
                     finished_at = datetime.now(timezone.utc)
-                    save_manifest(run_id, source, current_day, status, files_count,
-                            records_count, started_at, finished_at, bucket, error_message=str(error))
-                except Exception as manifest_error:
-                    print(f"Cannot save manifest: {manifest_error}")
+
+                    save_manifest(
+                        run_id, source, current_day, status,
+                        files_count, records_count, started_at,
+                        finished_at, bucket, error_message=str(error)
+                    )
+
+                except Exception:
+                    logger.exception("Cannot save failure manifest")
 
                 raise
 
             else:
                 status = "success"
                 finished_at = datetime.now(timezone.utc)
-            
-                save_manifest(run_id, source, current_day, status, files_count,
-                            records_count, started_at, finished_at, bucket)
+
+                save_manifest(
+                    run_id, source, current_day, status,
+                    files_count, records_count, started_at,
+                    finished_at, bucket
+                )
+
+                logger.info(
+                    "Ingestion successful | source=%s | date=%s | files=%s | records=%s | duration=%.2fs",
+                    source,
+                    current_day.strftime("%Y-%m-%d"),
+                    files_count,
+                    records_count,
+                    (finished_at - started_at).total_seconds()
+                )
+                
             current_day = current_day + timedelta(days=1)
-        
+    logger.info("Ingestion completed | run_id=%s", run_id)
 

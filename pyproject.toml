@@ -1,0 +1,14 @@
+[project]
+name = "data-engineering-nyc-project"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "google-cloud-storage>=3.18.2",
+    "pandas>=3.1.2",
+    "urllib3>=2.8.1",
+]
+
+[dependency-groups]
+dev = [
+    "ipykernel>=7.4.0",
+]

@@ -1,7 +1,12 @@
 import argparse
 from ingestion.ingest_data import run_ingestion
+import logging
 
 def main():
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s | %(levelname)s | %(name)s | %(message)s"
+    )
     parser = argparse.ArgumentParser(
         description="NYC Road Safety Data Ingestion"
         
