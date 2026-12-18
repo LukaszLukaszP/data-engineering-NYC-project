@@ -28,30 +28,61 @@ def create_session():
 
     return session
 
-def get_json(session, date_from, date_to, id_name, url, limit=1000, offset=0, timeout=30):
+def get_json(session, date_from, date_to, id_name, url,
+             limit=1000, last_updated_at=None, last_id=None, timeout=30):
     date_from = datetime.strptime(date_from, "%Y-%m-%d").isoformat()
     date_to = (datetime.strptime(date_to, "%Y-%m-%d") + timedelta(days=1)).isoformat()
 
+
+    if last_updated_at is not None and last_id is not None:
+        where = f"(:updated_at >= '{date_from}' and :updated_at < '{date_to}') and (:updated_at > '{last_updated_at}' OR (:updated_at = '{last_updated_at}' AND {id_name} > '{last_id}'))"
+    else:
+        where = f":updated_at >= '{date_from}' and :updated_at < '{date_to}'"
     params = {
         "$select": "*,:updated_at",
-        "$where": f":updated_at >= '{date_from}' and :updated_at < '{date_to}'",
+        "$where": where,
         "$order": f":updated_at ASC, {id_name} ASC",
-        "$limit": limit,
-        "$offset": offset
+        "$limit": limit
     }
     response = session.get(url, params=params, timeout=timeout)
     response.raise_for_status()
 
     return response.json()
 
-def fetch_pages(session, date_from, date_to, id_name, url, limit=1000, offset=0, timeout=30):
+def fetch_pages(session, date_from, date_to, id_name, url,
+                limit=1000, timeout=30):
+
+    last_updated_at = None
+    last_id = None
+
     while True:
-        data = get_json(session, date_from, date_to, id_name, url, limit, offset, timeout)
+        data = get_json(
+            session=session,
+            date_from=date_from,
+            date_to=date_to,
+            id_name=id_name,
+            url=url,
+            limit=limit,
+            last_updated_at=last_updated_at,
+            last_id=last_id,
+            timeout=timeout
+        )
+
         if not data:
             return
 
+        last_record = data[-1]
+
+        new_updated_at = last_record[":updated_at"]
+        new_id = last_record[id_name]
+
+        if new_updated_at == last_updated_at and new_id == last_id:
+            raise RuntimeError("Pagination cursor did not advance")
+
+        last_updated_at = new_updated_at
+        last_id = new_id
+
         yield data
-        offset = offset + limit
 
         if len(data) < limit:
             return
@@ -97,7 +128,6 @@ def run_ingestion(date_from, date_to, sources):
     run_id = uuid.uuid4()
     bucket_name = "nyc-road-safety-data-lake"
     limit = 1000
-    offset = 0
     timeout = 30
 
     start_day = datetime.strptime(date_from, "%Y-%m-%d")
@@ -161,7 +191,6 @@ def run_ingestion(date_from, date_to, sources):
                         id_name=id_name,
                         url=base_url,
                         limit=limit,
-                        offset=offset,
                         timeout=timeout
                     ),
                     start=1):
