@@ -6,6 +6,7 @@ import uuid
 import logging
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
+import os
 
 logger = logging.getLogger(__name__)
 
@@ -126,7 +127,15 @@ def save_manifest(run_id, source, current_day, status, files_count,
 
 def run_ingestion(date_from, date_to, sources):
     run_id = uuid.uuid4()
-    bucket_name = "nyc-road-safety-data-lake"
+    bucket_name = os.getenv("GCS_BUCKET_NAME")
+    project_id = os.getenv("GCP_PROJECT_ID")
+
+    if not bucket_name:
+        raise ValueError("GCS_BUCKET_NAME environment variable is missing")
+
+    if not project_id:
+        raise ValueError("GCP_PROJECT_ID environment variable is missing")
+    
     limit = 1000
     timeout = 30
 
@@ -162,7 +171,7 @@ def run_ingestion(date_from, date_to, sources):
     sources_dict = {source: sources_dict[source] for source in sources}
 
     session = create_session()
-    client = storage.Client()
+    client = storage.Client(project=project_id)
     bucket = client.bucket(bucket_name)
 
     logger.info(

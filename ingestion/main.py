@@ -1,8 +1,10 @@
 import argparse
 from ingestion.ingest_data import run_ingestion
 import logging
+from dotenv import load_dotenv
 
 def main():
+    load_dotenv()
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s | %(levelname)s | %(name)s | %(message)s"
