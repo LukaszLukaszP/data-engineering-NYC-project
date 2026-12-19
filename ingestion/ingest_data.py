@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, date
 import requests
 from google.cloud import storage
 import json
@@ -28,6 +28,41 @@ def create_session():
     session.mount("http://", adapter)
 
     return session
+
+def save_watermark(run_id, source, current_day, bucket):
+    watermark = {
+        "source": source,
+        "last_successful_date": current_day.strftime("%Y-%m-%d"),
+        "run_id": str(run_id)
+    }
+    path = (
+        f"metadata/watermarks/"
+        f"{source}.json"
+    )
+    upload_to_gcs(
+        watermark,
+        bucket,
+        path
+    )
+
+def load_watermark(source, bucket):
+    path = f"metadata/watermarks/{source}.json"
+    blob = bucket.blob(path)
+
+    if not blob.exists():
+        return None
+
+    data = blob.download_as_text()
+    return json.loads(data)
+
+def get_incremental_date_range(source, bucket, initial_date):
+    watermark = load_watermark(source, bucket)
+    if watermark is not None:
+        start_day = date.fromisoformat(watermark["last_successful_date"]) + timedelta(days=1)
+    else:
+        start_day = date.fromisoformat(initial_date)
+    end_day = datetime.now(timezone.utc).date() - timedelta(days=1)
+    return start_day, end_day
 
 def get_json(session, date_from, date_to, id_name, url,
              limit=1000, last_updated_at=None, last_id=None, timeout=30):
@@ -125,7 +160,7 @@ def save_manifest(run_id, source, current_day, status, files_count,
         path
     )
 
-def run_ingestion(date_from, date_to, sources):
+def run_ingestion(date_from=None, date_to=None, sources=None, mode="manual"):
     run_id = uuid.uuid4()
     bucket_name = os.getenv("GCS_BUCKET_NAME")
     project_id = os.getenv("GCP_PROJECT_ID")
@@ -139,11 +174,7 @@ def run_ingestion(date_from, date_to, sources):
     limit = 1000
     timeout = 30
 
-    start_day = datetime.strptime(date_from, "%Y-%m-%d")
-    end_day = datetime.strptime(date_to, "%Y-%m-%d")
     
-    if end_day < start_day:
-        raise ValueError("date_to cannot be earlier than date_from")
 
 
     sources_dict = {
@@ -170,6 +201,19 @@ def run_ingestion(date_from, date_to, sources):
 
     sources_dict = {source: sources_dict[source] for source in sources}
 
+    if mode not in ("manual", "incremental"):
+        raise ValueError(f"Unknown ingestion mode: {mode}")
+
+    if mode == "manual":
+        if not date_from or not date_to:
+            raise ValueError("Manual mode requires date_from and date_to")
+
+    if mode == "incremental":
+        initial_date = os.getenv("INGESTION_START_DATE")
+
+        if not initial_date:
+            raise ValueError("INGESTION_START_DATE environment variable is missing")
+
     session = create_session()
     client = storage.Client(project=project_id)
     bucket = client.bucket(bucket_name)
@@ -183,6 +227,18 @@ def run_ingestion(date_from, date_to, sources):
         id_name = config["id_name"]
         base_url = f"https://data.cityofnewyork.us/resource/{config["url"]}.json"
 
+        if mode == "manual":
+            start_day = date.fromisoformat(date_from)
+            end_day = date.fromisoformat(date_to)
+            
+            if end_day < start_day:
+                raise ValueError("date_to cannot be earlier than date_from")
+        elif mode == "incremental":
+            start_day, end_day = get_incremental_date_range(source, bucket, initial_date)
+
+        if start_day > end_day:
+            logger.info("No new days to process | source=%s", source)
+            continue
         current_day = start_day
         while current_day <= end_day:
             files_count = 0
@@ -256,6 +312,9 @@ def run_ingestion(date_from, date_to, sources):
                     finished_at, bucket
                 )
 
+                if mode == "incremental":
+                    save_watermark(run_id, source, current_day, bucket)
+
                 logger.info(
                     "Ingestion successful | source=%s | date=%s | files=%s | records=%s | duration=%.2fs",
                     source,
@@ -264,7 +323,8 @@ def run_ingestion(date_from, date_to, sources):
                     records_count,
                     (finished_at - started_at).total_seconds()
                 )
-                
+
+            
             current_day = current_day + timedelta(days=1)
     logger.info("Ingestion completed | run_id=%s", run_id)
 

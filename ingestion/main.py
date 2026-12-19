@@ -14,8 +14,9 @@ def main():
         
     )
 
-    parser.add_argument("--date-from", required=True, type=str)
-    parser.add_argument("--date-to", required=True, type=str)
+    parser.add_argument("--mode", choices=["manual", "incremental"], default="manual")
+    parser.add_argument("--date-from", type=str)
+    parser.add_argument("--date-to", type=str)
     parser.add_argument("--sources", required=True, nargs="+", type=str)
 
     args = parser.parse_args()
@@ -23,7 +24,8 @@ def main():
     run_ingestion(
         date_from=args.date_from,
         date_to=args.date_to,
-        sources=args.sources
+        sources=args.sources,
+        mode=args.mode
     )
 
 
