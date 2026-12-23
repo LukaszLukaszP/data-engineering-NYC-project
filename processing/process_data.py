@@ -1,5 +1,5 @@
 import json
-from datetime import date
+from datetime import date, datetime, timezone
 from google.cloud import storage
 from pyspark.sql.types import StructType, StructField, StringType
 from pyspark.sql import functions as F
@@ -218,13 +218,54 @@ def write_parquet(df, manifest, bucket_name, layer):
 
     logger.info("Parquet saved | layer=%s | path=%s", layer, path)
 
+def upload_to_gcs(data, bucket, object_name):
+    blob = bucket.blob(object_name)
+    json_data = json.dumps(data)
+
+    blob.upload_from_string(
+        json_data,
+        content_type="application/json"
+    )
+
+def save_processing_manifest(
+        bucket, source, current_day, run_id,
+        status, started_at, finished_at=None,
+        error_message=None
+    ):
+    manifest = {
+        "run_id": str(run_id),
+        "source": source,
+        "date": current_day.strftime("%Y-%m-%d"),
+        "status": status,
+        "started_at": started_at.isoformat(),
+        "finished_at": finished_at.isoformat() if finished_at is not None else None,
+        "error_message": error_message
+    }
+    
+    path = (
+        f"metadata/processing/{source}/"
+        f"year={current_day.year}/"
+        f"month={current_day.month:02d}/"
+        f"day={current_day.day:02d}/"
+        f"run_id={run_id}/"
+        "manifest.json"
+    )
+    upload_to_gcs(
+        manifest,
+        bucket,
+        path
+    )
+
 def run_processing(source, current_day, run_id):
+    bucket = None
+
     if source != "crashes":
         raise ValueError(f"Unsupported source: {source}")
 
     load_dotenv()
 
-    started_at = perf_counter()
+    started_at = datetime.now(timezone.utc)
+    started_clock = perf_counter()
     spark = None
 
     logger.info(
@@ -254,19 +295,44 @@ def run_processing(source, current_day, run_id):
 
         logger.info("Transformations prepared")
 
+        save_processing_manifest(
+            bucket, source, current_day, run_id,
+            "running", started_at, finished_at=None,
+            error_message=None
+        )
+
         write_parquet(df_silver, manifest, bucket_name, "silver")
         write_parquet(df_rejected, manifest, bucket_name, "quarantine")
 
-        logger.info(
-            "Processing completed | run_id=%s | duration=%.2fs",
-            run_id, perf_counter() - started_at
+        save_processing_manifest(
+            bucket, source, current_day, run_id,
+            "success", started_at, finished_at=datetime.now(timezone.utc),
+            error_message=None
         )
 
-    except Exception:
+        logger.info(
+                    "Processing completed | run_id=%s | duration=%.2fs",
+                    run_id, perf_counter() - started_clock
+                )
+
+    except Exception as error:
         logger.exception(
             "Processing failed | source=%s | date=%s | run_id=%s",
             source, current_day, run_id
         )
+
+        if bucket is not None:
+            try:
+                save_processing_manifest(
+                    bucket, source, current_day, run_id,
+                    status="failed",
+                    started_at=started_at,
+                    finished_at=datetime.now(timezone.utc),
+                    error_message=str(error)
+                )
+            except Exception:
+                logger.exception("Cannot save failure manifest")
+
         raise
 
     finally:
