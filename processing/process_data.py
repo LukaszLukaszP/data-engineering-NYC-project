@@ -1,7 +1,6 @@
 import json
 from datetime import date, datetime, timezone
 from google.cloud import storage
-from pyspark.sql.types import StructType, StructField, StringType
 from pyspark.sql import functions as F
 from pyspark.sql import SparkSession
 from pathlib import Path
@@ -10,6 +9,11 @@ import os
 from pyspark.sql.window import Window
 import logging
 from time import perf_counter
+from processing.schemas import (
+    CRASHES_BRONZE_SCHEMA,
+    VEHICLES_BRONZE_SCHEMA,
+    PERSON_BRONZE_SCHEMA
+)
 
 logger = logging.getLogger(__name__)
 
@@ -60,43 +64,6 @@ def load_manifest(source, bucket, current_day, run_id):
     data = blob.download_as_text()
     return json.loads(data)
 
-bronze_schema = StructType([
-    StructField(":updated_at", StringType()),
-    StructField("borough", StringType()),
-    StructField("collision_id", StringType()),
-    StructField("contributing_factor_vehicle_1", StringType()),
-    StructField("contributing_factor_vehicle_2", StringType()),
-    StructField("contributing_factor_vehicle_3", StringType()),
-    StructField("contributing_factor_vehicle_4", StringType()),
-    StructField("contributing_factor_vehicle_5", StringType()),
-    StructField("crash_date", StringType()),
-    StructField("crash_time", StringType()),
-    StructField("cross_street_name", StringType()),
-    StructField("latitude", StringType()),
-    StructField("location", StructType([
-        StructField("human_address", StringType()),
-        StructField("latitude", StringType()),
-        StructField("longitude", StringType())
-    ])),
-    StructField("longitude", StringType()),
-    StructField("number_of_cyclist_injured", StringType()),
-    StructField("number_of_cyclist_killed", StringType()),
-    StructField("number_of_motorist_injured", StringType()),
-    StructField("number_of_motorist_killed", StringType()),
-    StructField("number_of_pedestrians_injured", StringType()),
-    StructField("number_of_pedestrians_killed", StringType()),
-    StructField("number_of_persons_injured", StringType()),
-    StructField("number_of_persons_killed", StringType()),
-    StructField("off_street_name", StringType()),
-    StructField("on_street_name", StringType()),
-    StructField("vehicle_type_code1", StringType()),
-    StructField("vehicle_type_code2", StringType()),
-    StructField("vehicle_type_code_3", StringType()),
-    StructField("vehicle_type_code_4", StringType()),
-    StructField("vehicle_type_code_5", StringType()),
-    StructField("zip_code", StringType())
-])
-
 def read_bronze(spark, manifest, bucket_name, schema):
 
     if manifest is None:
@@ -135,6 +102,96 @@ def read_bronze(spark, manifest, bucket_name, schema):
         )
     return df_from_bronze
 
+def prepare_data(df, column_types):
+    df_type = df.withColumns({
+            key: F.col(key).try_cast(value)
+            for key, value in column_types.items()
+        }).withColumnRenamed(":updated_at", "source_updated_at")
+
+    df_type = df_type.withColumn(
+            "crash_datetime",
+            F.concat(
+                F.col("crash_date").cast("string"),
+                F.lit(" "),
+                F.col("crash_time")
+            ).try_cast("timestamp_ntz")
+        )
+
+    return df_type
+
+def split_valid_records(df, id_name):
+    valid_condition = (
+        F.col(id_name).isNotNull() &
+        (F.trim(F.col(id_name)) != "") &
+        F.col("source_updated_at").isNotNull()
+    )
+
+    return df.where(valid_condition), df.where(~valid_condition)
+
+def deduplicate(df, id_name):
+    window = Window.partitionBy(id_name).orderBy(
+        F.desc("source_updated_at")
+    )
+
+    return (
+        df.withColumn("rn", F.row_number().over(window))
+        .filter(F.col("rn") == 1)
+        .drop("rn")
+    )
+
+def transform_vehicles(df):
+    column_types = {
+        "crash_date": "date",
+        ":updated_at": "timestamp",
+        "vehicle_year": "integer",
+        "vehicle_occupants": "integer"
+    }
+
+    df_type = prepare_data(df, column_types)
+
+    df_valid, df_invalid = split_valid_records(df_type, "unique_id")
+
+    df_clean = df_valid.withColumn(
+        "vehicle_year",
+        F.when(
+            (F.col("vehicle_year") >= 1880) &
+            (
+                F.col("crash_date").isNull() |
+                (F.col("vehicle_year") <= F.year(F.col("crash_date")) + 1)
+            ),
+            F.col("vehicle_year")
+        ).otherwise(F.lit(None))
+    )
+    df_clean = df_clean.withColumn(
+        "vehicle_occupants",
+        F.when(F.col("vehicle_occupants") >= 0, F.col("vehicle_occupants")).otherwise(F.lit(None))
+    )
+
+    df_deduplicated = deduplicate(df_clean, "unique_id")
+
+    return df_deduplicated, df_invalid
+
+def transform_person(df):
+    column_types = {
+        "crash_date": "date",
+        ":updated_at": "timestamp",
+        "person_age": "integer"
+    }
+
+    df_type = prepare_data(df, column_types)
+
+    df_valid, df_invalid = split_valid_records(df_type, "unique_id")
+
+    df_clean = df_valid.withColumn(
+            "person_age",
+            F.when(F.col("person_age").between(0, 125), F.col("person_age")).otherwise(F.lit(None))
+        )
+
+
+    df_deduplicated = deduplicate(df_clean, "unique_id")
+
+    return df_deduplicated, df_invalid
+
 def transform_crashes(df):
     column_types = {
         "crash_date": "date",
@@ -152,27 +209,9 @@ def transform_crashes(df):
         "longitude": "double"
     }
 
-    df_type = df.withColumns({
-        key: F.col(key).cast(value)
-        for key, value in column_types.items()
-    }).withColumnRenamed(":updated_at", "source_updated_at")
+    df_type = prepare_data(df, column_types)
 
-    df_type = df_type.withColumn(
-        "crash_datetime",
-        F.concat(
-            F.col("crash_date").cast("string"),
-            F.lit(" "),
-            F.col("crash_time")
-        ).cast("timestamp_ntz")
-    )
-
-    valid_condition = (
-    F.col("collision_id").isNotNull() &
-    F.col("source_updated_at").isNotNull()
-)
-
-    df_valid = df_type.where(valid_condition)
-    df_invalid = df_type.where(~valid_condition)
+    df_valid, df_invalid = split_valid_records(df_type, "collision_id")
 
     df_clean = df_valid.withColumns({
         key: F.when(F.col(key) < 0, F.lit(None)).otherwise(F.col(key))
@@ -190,16 +229,8 @@ def transform_crashes(df):
         F.when(F.col("longitude").between(-180, 180), F.col("longitude")).otherwise(F.lit(None))
     )
 
-    window = Window.partitionBy("collision_id").orderBy(
-        F.desc("source_updated_at")
-    )
 
-    df_deduplicated = (
-        df_clean
-        .withColumn("rn", F.row_number().over(window))
-        .filter(F.col("rn") == 1)
-        .drop("rn")
-    )
+    df_deduplicated = deduplicate(df_clean, "collision_id")
 
     return df_deduplicated, df_invalid
 
@@ -259,10 +290,31 @@ def save_processing_manifest(
 def run_processing(source, current_day, run_id):
     bucket = None
 
-    if source != "crashes":
-        raise ValueError(f"Unsupported source: {source}")
-
     load_dotenv()
+
+    SOURCES = {
+        "crashes": {
+            "schema": CRASHES_BRONZE_SCHEMA,
+            "transform": transform_crashes
+        },
+        "person": {
+            "schema": PERSON_BRONZE_SCHEMA,
+            "transform": transform_person
+        },
+         "vehicles": {
+            "schema": VEHICLES_BRONZE_SCHEMA,
+            "transform": transform_vehicles
+        },       
+    }
+
+    
+    if not source:
+        raise ValueError("sources are empty")
+
+    if source not in SOURCES:
+        raise ValueError(f"Unknown source: {source}")
+
+    config = SOURCES[source]
 
     started_at = datetime.now(timezone.utc)
     started_clock = perf_counter()
@@ -283,7 +335,7 @@ def run_processing(source, current_day, run_id):
         manifest = load_manifest(source, bucket, current_day, run_id)
 
         df_bronze = read_bronze(
-            spark, manifest, bucket_name, bronze_schema
+            spark, manifest, bucket_name, config["schema"]
         )
 
         logger.info(
@@ -291,7 +343,7 @@ def run_processing(source, current_day, run_id):
             manifest["records_count"]
         )
 
-        df_silver, df_rejected = transform_crashes(df_bronze)
+        df_silver, df_rejected = config["transform"](df_bronze)
 
         logger.info("Transformations prepared")
 
