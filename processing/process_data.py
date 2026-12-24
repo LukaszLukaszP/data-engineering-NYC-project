@@ -14,6 +14,7 @@ from processing.schemas import (
     VEHICLES_BRONZE_SCHEMA,
     PERSON_BRONZE_SCHEMA
 )
+from common.manifests import load_manifest
 
 logger = logging.getLogger(__name__)
 
@@ -46,23 +47,6 @@ def create_spark_session():
     )
 
     return spark
-
-def load_manifest(source, bucket, current_day, run_id):
-    path = (
-            f"metadata/ingestion/{source}/"
-            f"year={current_day.year}/"
-            f"month={current_day.month:02d}/"
-            f"day={current_day.day:02d}/"
-            f"run_id={run_id}/"
-            "manifest.json"
-        )
-    blob = bucket.blob(path)
-
-    if not blob.exists():
-        return None
-
-    data = blob.download_as_text()
-    return json.loads(data)
 
 def read_bronze(spark, manifest, bucket_name, schema):
 
@@ -332,7 +316,7 @@ def run_processing(source, current_day, run_id):
         bucket_name = os.getenv("GCS_BUCKET_NAME")
         bucket = client.bucket(bucket_name)
 
-        manifest = load_manifest(source, bucket, current_day, run_id)
+        manifest = load_manifest(source, bucket, current_day, run_id, "ingestion")
 
         df_bronze = read_bronze(
             spark, manifest, bucket_name, config["schema"]

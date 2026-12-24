@@ -3,6 +3,7 @@ name = "data-engineering-nyc-project"
 version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = [
+    "google-cloud-bigquery>=3.47.2",
     "google-cloud-storage>=3.18.2",
     "pandas>=3.1.2",
     "pyspark==4.2.1",
