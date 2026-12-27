@@ -1,0 +1,28 @@
+version: 2
+
+models:
+  - name: int_vehicles_by_crash
+    description: "Vehicle statistics aggregated to one row per collision."
+
+    columns:
+      - name: collision_id
+        data_tests:
+          - unique
+          - not_null
+
+      - name: vehicle_count
+        data_tests:
+          - not_null
+
+  - name: int_persons_by_crash
+    description: "Person statistics aggregated to one row per collision."
+
+    columns:
+      - name: collision_id
+        data_tests:
+          - unique
+          - not_null
+
+      - name: person_count
+        data_tests:
+          - not_null
