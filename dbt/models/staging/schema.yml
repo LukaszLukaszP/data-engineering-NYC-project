@@ -1,0 +1,63 @@
+version: 2
+
+models:
+  - name: stg_crashes
+    description: "Standardized motor vehicle collision records. One row per collision."
+
+    columns:
+      - name: collision_id
+        description: "Unique collision identifier."
+        data_tests:
+          - unique
+          - not_null
+
+      - name: crash_date
+        description: "Local date of the collision."
+
+      - name: crash_datetime
+        description: "Local date and time of the collision."
+
+      - name: source_updated_at
+        description: "Last update timestamp in the source system."
+        data_tests:
+          - not_null
+
+  - name: stg_vehicles
+    description: "Standardized records of vehicles involved in collisions."
+
+    columns:
+      - name: vehicle_record_id
+        description: "Unique vehicle record identifier."
+        data_tests:
+          - unique
+          - not_null
+
+      - name: collision_id
+        description: "Identifier of the associated collision."
+
+      - name: vehicle_id
+        description: "Vehicle identifier provided by the source system."
+
+      - name: source_updated_at
+        data_tests:
+          - not_null
+
+  - name: stg_person
+    description: "Standardized records of persons involved in collisions."
+
+    columns:
+      - name: person_record_id
+        description: "Unique person record identifier."
+        data_tests:
+          - unique
+          - not_null
+
+      - name: collision_id
+        description: "Identifier of the associated collision."
+
+      - name: vehicle_id
+        description: "Identifier of the associated vehicle, if applicable."
+
+      - name: source_updated_at
+        data_tests:
+          - not_null

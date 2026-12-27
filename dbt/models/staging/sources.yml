@@ -1,0 +1,41 @@
+version: 2
+
+sources:
+  - name: silver
+    database: nyc-road-safety-data-platform
+    schema: nyc_accidents_silver
+
+    tables:
+      - name: crashes
+        description: "Cleaned NYC motor vehicle collision records"
+        columns:
+          - name: collision_id
+            data_tests:
+              - unique
+              - not_null
+
+          - name: source_updated_at
+            data_tests:
+              - not_null
+
+      - name: person
+        description: "Cleaned records of persons involved in NYC collisions"
+        columns:
+          - name: unique_id
+            data_tests:
+              - unique
+              - not_null
+          - name: source_updated_at
+            data_tests:
+              - not_null
+
+      - name: vehicles
+        description: "Cleaned records of vehicles involved in NYC collisions"
+        columns:
+          - name: unique_id
+            data_tests:
+              - unique
+              - not_null
+          - name: source_updated_at
+            data_tests:
+              - not_null

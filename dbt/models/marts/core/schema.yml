@@ -1,0 +1,123 @@
+version: 2
+
+models:
+  - name: dim_date
+    description: "Continuous calendar dimension shared across fact tables."
+
+    columns:
+      - name: date_id
+        description: "Date key in YYYYMMDD format."
+        data_tests:
+          - unique
+          - not_null
+
+      - name: date_day
+        description: "Calendar date."
+        data_tests:
+          - unique
+          - not_null
+
+      - name: day_of_week
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [1, 2, 3, 4, 5, 6, 7]
+                quote: false
+
+  - name: dim_location
+    description: "Geographic dimension at borough and ZIP code grain."
+
+    columns:
+      - name: location_id
+        data_tests:
+          - unique
+          - not_null
+
+  - name: fct_crashes
+    description: "Crash-level fact table enriched with vehicle and person statistics."
+
+    columns:
+      - name: collision_id
+        description: "Unique crash identifier."
+        data_tests:
+          - unique
+          - not_null
+
+      - name: date_id
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date_id
+
+      - name: location_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_location')
+                field: location_id
+
+      - name: crash_count
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [1]
+                quote: false
+
+      - name: has_vehicle_data
+        data_tests:
+          - not_null
+
+      - name: has_person_data
+        data_tests:
+          - not_null
+
+  - name: dim_vehicle
+    description: "Vehicle dimension describing unique combinations of vehicle characteristics."
+
+    columns:
+      - name: vehicle_profile_id
+        data_tests:
+          - unique
+          - not_null
+
+  - name: fct_vehicles
+    description: "One row per vehicle involvement in a collision."
+
+    columns:
+      - name: vehicle_record_id
+        data_tests:
+          - unique
+          - not_null
+
+      - name: vehicle_profile_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_vehicle')
+                field: vehicle_profile_id
+
+      - name: date_id
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date_id
+
+      - name: location_id
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_location')
+                field: location_id
+
+      - name: vehicle_count
+        data_tests:
+          - not_null
+
+      - name: has_crash_data
+        data_tests:
+          - not_null
