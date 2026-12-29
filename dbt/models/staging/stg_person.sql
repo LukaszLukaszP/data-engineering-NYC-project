@@ -12,7 +12,7 @@ renamed AS (
         unique_id AS person_record_id,
         collision_id,
         person_id,
-        vehicle_id,
+        vehicle_id AS vehicle_record_id,
 
         -- Date and time
         crash_date,

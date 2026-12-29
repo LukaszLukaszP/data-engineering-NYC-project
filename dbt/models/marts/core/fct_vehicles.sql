@@ -56,13 +56,7 @@ final AS (
         1 AS vehicle_count,
         v.vehicle_occupants,
 
-        CASE
-            WHEN v.vehicle_year = EXTRACT(YEAR FROM v.crash_date) + 1
-                THEN 0
-            WHEN v.vehicle_year > EXTRACT(YEAR FROM v.crash_date) + 1
-                THEN NULL
-            ELSE EXTRACT(YEAR FROM v.crash_date) - v.vehicle_year
-        END AS vehicle_age,
+        {{ vehicle_age('v.crash_date', 'v.vehicle_year') }} AS vehicle_age,
 
         -- Registration
         v.registration_state,

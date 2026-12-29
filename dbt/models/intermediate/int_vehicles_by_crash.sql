@@ -4,13 +4,7 @@ WITH vehicles AS (
         collision_id,
         vehicle_occupants,
 
-        CASE
-            WHEN vehicle_year = EXTRACT(YEAR FROM crash_date) + 1
-                THEN 0
-            WHEN vehicle_year > EXTRACT(YEAR FROM crash_date) + 1
-                THEN NULL
-            ELSE EXTRACT(YEAR FROM crash_date) - vehicle_year
-        END AS vehicle_age
+        {{ vehicle_age('crash_date', 'vehicle_year') }} AS vehicle_age
 
     FROM {{ ref('stg_vehicles') }}
 

@@ -1,0 +1,67 @@
+version: 2
+
+models:
+  - name: agg_daily_crashes
+    description: "Daily collision statistics by borough"
+
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - crash_date
+              - borough
+
+    columns:
+      - name: total_crashes
+        data_tests:
+          - not_null
+
+  - name: agg_hourly_crashes
+    description: "Hourly collision statistics by borough"
+
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - crash_date
+              - crash_hour
+              - borough
+
+    columns:
+      - name: total_crashes
+        data_tests:
+          - not_null
+
+  - name: agg_vehicle_safety
+    description: "Vehicle involvement statistics by date, borough and vehicle profile"
+
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - crash_date
+              - borough
+              - vehicle_profile_id
+
+    columns:
+      - name: total_vehicles
+        data_tests:
+          - not_null
+
+  - name: agg_person_injuries
+    description: "Person injury statistics by demographic characteristics"
+
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - crash_date
+              - borough
+              - person_type
+              - person_sex
+              - age_group
+
+    columns:
+      - name: total_persons
+        data_tests:
+          - not_null
