@@ -58,7 +58,40 @@ The platform follows an architecture inspired by the Medallion Architecture:
 - **Silver:** Cleaned, validated, and standardized data.
 - **Gold:** Analytical models designed for different use cases.
 
-Apache Airflow will orchestrate the pipeline, while Terraform will manage the cloud infrastructure.
+Apache Airflow orchestrates incremental ingestion, manifest discovery, dynamically mapped Spark processing and BigQuery loading, followed by dbt Core. Terraform manages the data lake and warehouse infrastructure. The runtime has been deployed on a Compute Engine VM using Docker Compose and an attached service account.
+
+```mermaid
+flowchart TD
+ A[NYC Open Data API] --> B[Python ingestion]
+ B --> C[GCS Bronze JSON]
+ C --> D[PySpark validation and deduplication]
+ D --> E[GCS Silver Parquet]
+ D --> Q[GCS Quarantine]
+ E --> F[BigQuery staging and MERGE]
+ F --> G[BigQuery Silver]
+ G --> H[dbt Core]
+ H --> I[BigQuery Gold]
+ I -.-> J[BI dashboard - planned]
+ K[Airflow on Compute Engine] -.-> B
+ K -.-> D
+ K -.-> F
+ K -.-> H
+ B --> M[GCS manifests and watermarks]
+ M -.-> K
+```
+
+## Pipeline behavior
+
+- Incremental ingestion uses source update timestamps and daily watermarks; historical backfill uses crash dates and monthly batches.
+- Cursor pagination uses update timestamp and source record ID. Successful backfill batches are skipped on restart.
+- Spark applies explicit schemas, type conversion, validation and primary-key deduplication. Rejected records are stored separately.
+- BigQuery MERGE inserts new records and updates records with newer source timestamps. Shared staging tables require serialized loading.
+- dbt builds 15 staging, intermediate, dimensional, fact and aggregate models. Gold currently uses full rebuilds.
+- Airflow uses dynamic task mapping, retries and persistent GCS manifests to resume unfinished work. Historical ingestion is currently launched separately.
+
+## Validation and analytics
+
+See [validation queries](docs/validation.sql) and [dashboard plan](docs/dashboard-plan.md). The January 2022 pilot ingested 50,841 records across 52 JSON files. Full historical reconciliation remains pending.
 
 ## Future Extensions
 
@@ -70,6 +103,10 @@ Apache Airflow will orchestrate the pipeline, while Terraform will manage the cl
 
 ## Project Status
 
-**In development — Phase 1: Project and Environment Setup.**
+**In development — cloud deployment and historical backfill.**
+
+Local end-to-end execution and cloud connectivity tests have succeeded. Historical ingestion for 2022–2026 is underway; full historical processing, reconciliation, scheduled operation, controlled failure testing and BI visualization remain pending.
+
+This is a portfolio deployment, not a production-hardened or highly available Airflow installation. Spark runs locally on a single VM. Source deletions and late-arriving changes require further investigation.
 
 This project is being developed as a hands-on data engineering learning and portfolio project.
