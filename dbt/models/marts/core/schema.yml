@@ -121,3 +121,49 @@ models:
       - name: has_crash_data
         data_tests:
           - not_null
+
+  - name: fct_person
+    description: "One row per person involvement in a collision."
+
+    columns:
+      - name: person_record_id
+        data_tests:
+          - unique
+          - not_null
+
+      - name: date_id
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date_id
+
+      - name: location_id
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_location')
+                field: location_id
+
+      - name: vehicle_profile_id
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_vehicle')
+                field: vehicle_profile_id
+
+      - name: person_count
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [1]
+                quote: false
+
+      - name: has_crash_data
+        data_tests:
+          - not_null
+
+      - name: has_vehicle_data
+        data_tests:
+          - not_null

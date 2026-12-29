@@ -36,8 +36,8 @@ final AS (
         CAST(FORMAT_DATE('%Y%m%d', c.crash_date) AS INT64) AS date_id,
 
         {{ dbt_utils.generate_surrogate_key([
-            'c.borough',
-            'c.zip_code'
+            'borough',
+            'zip_code'
         ]) }} AS location_id,
 
         -- Event time
