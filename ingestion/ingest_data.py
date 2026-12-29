@@ -7,8 +7,34 @@ import logging
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 import os
+from calendar import monthrange
+from common.manifests import is_backfill_batch_completed
 
 logger = logging.getLogger(__name__)
+
+def generate_batch_ranges(start_day, end_day, frequency="daily"):
+    if frequency not in ("daily", "monthly"):
+        raise ValueError(f"Unknown frequency: {frequency}")
+
+    current_day = start_day
+
+    while current_day <= end_day:
+        if frequency == "daily":
+            batch_end = current_day
+
+        elif frequency == "monthly":
+            last_day = monthrange(
+                current_day.year,
+                current_day.month
+            )[1]
+
+            batch_end = current_day.replace(day=last_day)
+
+        batch_end = min(batch_end, end_day)
+
+        yield current_day, batch_end
+
+        current_day = batch_end + timedelta(days=1)
 
 def create_session():
     session = requests.Session()
@@ -65,15 +91,22 @@ def get_incremental_date_range(source, bucket, initial_date):
     return start_day, end_day
 
 def get_json(session, date_from, date_to, id_name, url,
-             limit=1000, last_updated_at=None, last_id=None, timeout=30):
+             limit=1000, last_updated_at=None, last_id=None, timeout=30, filter_column=":updated_at"):
     date_from = datetime.strptime(date_from, "%Y-%m-%d").isoformat()
     date_to = (datetime.strptime(date_to, "%Y-%m-%d") + timedelta(days=1)).isoformat()
 
 
+    where = (
+        f"{filter_column} >= '{date_from}' "
+        f"AND {filter_column} < '{date_to}'"
+    )
+
     if last_updated_at is not None and last_id is not None:
-        where = f"(:updated_at >= '{date_from}' and :updated_at < '{date_to}') and (:updated_at > '{last_updated_at}' OR (:updated_at = '{last_updated_at}' AND {id_name} > '{last_id}'))"
-    else:
-        where = f":updated_at >= '{date_from}' and :updated_at < '{date_to}'"
+        where += (
+            f" AND (:updated_at > '{last_updated_at}' "
+            f"OR (:updated_at = '{last_updated_at}' "
+            f"AND {id_name} > '{last_id}'))"
+        )
     params = {
         "$select": "*,:updated_at",
         "$where": where,
@@ -86,7 +119,7 @@ def get_json(session, date_from, date_to, id_name, url,
     return response.json()
 
 def fetch_pages(session, date_from, date_to, id_name, url,
-                limit=1000, timeout=30):
+                limit=1000, timeout=30, filter_column=":updated_at"):
 
     last_updated_at = None
     last_id = None
@@ -101,7 +134,8 @@ def fetch_pages(session, date_from, date_to, id_name, url,
             limit=limit,
             last_updated_at=last_updated_at,
             last_id=last_id,
-            timeout=timeout
+            timeout=timeout,
+            filter_column=filter_column
         )
 
         if not data:
@@ -133,7 +167,8 @@ def upload_to_gcs(data, bucket, object_name):
     )
 
 def save_manifest(run_id, source, current_day, status, files_count, 
-                  records_count, started_at, finished_at, bucket, error_message=None):
+                  records_count, started_at, finished_at, bucket, error_message=None, 
+                  batch_end=None, mode="manual"):
     manifest = {
         "run_id": str(run_id),
         "source": source,
@@ -143,7 +178,10 @@ def save_manifest(run_id, source, current_day, status, files_count,
         "records_count": records_count,
         "started_at": started_at.isoformat(),
         "finished_at": finished_at.isoformat(),
-        "error_message": error_message
+        "error_message": error_message,
+        "mode": mode,
+        "date_from": current_day.isoformat(),
+        "date_to": (batch_end or current_day).isoformat()
     }
     
     path = (
@@ -201,12 +239,12 @@ def run_ingestion(date_from=None, date_to=None, sources=None, mode="manual"):
 
     sources_dict = {source: sources_dict[source] for source in sources}
 
-    if mode not in ("manual", "incremental"):
+    if mode not in ("manual", "incremental", "backfill"):
         raise ValueError(f"Unknown ingestion mode: {mode}")
 
-    if mode == "manual":
+    if mode in ("manual", "backfill"):
         if not date_from or not date_to:
-            raise ValueError("Manual mode requires date_from and date_to")
+            raise ValueError(f"{mode} mode requires date_from and date_to")
 
     if mode == "incremental":
         initial_date = os.getenv("INGESTION_START_DATE")
@@ -227,7 +265,7 @@ def run_ingestion(date_from=None, date_to=None, sources=None, mode="manual"):
         id_name = config["id_name"]
         base_url = f"https://data.cityofnewyork.us/resource/{config["url"]}.json"
 
-        if mode == "manual":
+        if mode in ("manual", "backfill"):
             start_day = date.fromisoformat(date_from)
             end_day = date.fromisoformat(date_to)
             
@@ -239,24 +277,39 @@ def run_ingestion(date_from=None, date_to=None, sources=None, mode="manual"):
         if start_day > end_day:
             logger.info("No new days to process | source=%s", source)
             continue
-        current_day = start_day
-        while current_day <= end_day:
+        frequency = "monthly" if mode == "backfill" else "daily"
+        filter_column = "crash_date" if mode == "backfill" else ":updated_at"
+
+        for current_day, batch_end in generate_batch_ranges(
+            start_day, end_day, frequency
+        ):
+            if mode == "backfill" and is_backfill_batch_completed(
+                bucket, source, current_day, batch_end
+            ):
+                logger.info(
+                    "Backfill batch already completed | "
+                    "source=%s | date_from=%s | date_to=%s",
+                    source, current_day, batch_end
+                )
+                continue
+
             files_count = 0
             records_count = 0
             started_at = datetime.now(timezone.utc)
             logger.info(
-                "Processing source=%s | date=%s",
-                source, current_day.strftime("%Y-%m-%d")
+                "Processing source=%s | mode=%s | date_from=%s | date_to=%s",
+                source, mode, current_day, batch_end
             )
             try:
                 for number, page in enumerate(fetch_pages(
                         session,
-                        date_from=current_day.strftime("%Y-%m-%d"),
-                        date_to=current_day.strftime("%Y-%m-%d"),
+                        date_from=current_day.isoformat(),
+                        date_to=batch_end.isoformat(),
                         id_name=id_name,
                         url=base_url,
                         limit=limit,
-                        timeout=timeout
+                        timeout=timeout,
+                        filter_column=filter_column
                     ),
                     start=1):
 
@@ -294,7 +347,8 @@ def run_ingestion(date_from=None, date_to=None, sources=None, mode="manual"):
                     save_manifest(
                         run_id, source, current_day, status,
                         files_count, records_count, started_at,
-                        finished_at, bucket, error_message=str(error)
+                        finished_at, bucket, error_message=str(error),
+                        batch_end=batch_end, mode=mode
                     )
 
                 except Exception:
@@ -309,7 +363,8 @@ def run_ingestion(date_from=None, date_to=None, sources=None, mode="manual"):
                 save_manifest(
                     run_id, source, current_day, status,
                     files_count, records_count, started_at,
-                    finished_at, bucket
+                    finished_at, bucket,
+                    batch_end=batch_end, mode=mode
                 )
 
                 if mode == "incremental":
@@ -324,7 +379,5 @@ def run_ingestion(date_from=None, date_to=None, sources=None, mode="manual"):
                     (finished_at - started_at).total_seconds()
                 )
 
-            
-            current_day = current_day + timedelta(days=1)
     logger.info("Ingestion completed | run_id=%s", run_id)
 

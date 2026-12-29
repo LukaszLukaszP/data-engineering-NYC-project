@@ -20,11 +20,20 @@ logger = logging.getLogger(__name__)
 
 
 def create_spark_session():
-    connector_path = (
+    default_connector_path = (
         Path.home()
         / ".local/share/nyc-road-safety/jars"
         / "gcs-connector-3.1.21-shaded.jar"
     )
+
+    connector_path = Path(
+        os.getenv("GCS_CONNECTOR_PATH", str(default_connector_path))
+    )
+
+    if not connector_path.is_file():
+        raise FileNotFoundError(
+            f"GCS connector not found: {connector_path}"
+        )
 
     spark = (
         SparkSession.builder
