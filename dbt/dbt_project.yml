@@ -28,3 +28,6 @@ models:
 
     marts:
       +materialized: table
+
+vars:
+  analysis_start_date: '2022-01-01'

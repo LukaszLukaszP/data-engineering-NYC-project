@@ -11,6 +11,7 @@
 WITH crashes AS (
 
     SELECT * FROM {{ ref('stg_crashes') }}
+    WHERE crash_date >= DATE '{{ var("analysis_start_date") }}'
 
 ),
 
