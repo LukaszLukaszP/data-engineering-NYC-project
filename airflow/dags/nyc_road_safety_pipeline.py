@@ -4,7 +4,7 @@ from datetime import timedelta
 
 
 @dag(
-    schedule=None,
+    schedule="0 8 * * *",,
     start_date=pendulum.datetime(2026, 12, 29, tz="UTC"),
     catchup=False,
     max_active_runs=1,
